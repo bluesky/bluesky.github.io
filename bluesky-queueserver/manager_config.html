@@ -6,7 +6,7 @@
   <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>RE Manager Configuration &mdash; bluesky-queueserver 0.0.27 documentation</title>
+  <title>RE Manager Configuration &mdash; bluesky-queueserver 0.0.28.dev11+g9278327ca documentation</title>
       <link rel="stylesheet" type="text/css" href="_static/pygments.css?v=03e43079" />
       <link rel="stylesheet" type="text/css" href="_static/css/theme.css?v=9edc463e" />
       <link rel="stylesheet" type="text/css" href="_static/plot_directive.css" />
@@ -15,7 +15,7 @@
   
       <script src="_static/jquery.js?v=5d32c60e"></script>
       <script src="_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
-      <script src="_static/documentation_options.js?v=cee5022b"></script>
+      <script src="_static/documentation_options.js?v=8ed38ae0"></script>
       <script src="_static/doctools.js?v=fd6eb6e6"></script>
       <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="_static/js/theme.js"></script>
@@ -67,6 +67,7 @@
 <li class="toctree-l2"><a class="reference internal" href="#environment-variables">Environment Variables</a></li>
 <li class="toctree-l2"><a class="reference internal" href="#configuration-files">Configuration Files</a><ul>
 <li class="toctree-l3"><a class="reference internal" href="#network">network</a></li>
+<li class="toctree-l3"><a class="reference internal" href="#storage">storage</a></li>
 <li class="toctree-l3"><a class="reference internal" href="#startup">startup</a></li>
 <li class="toctree-l3"><a class="reference internal" href="#operation">operation</a></li>
 <li class="toctree-l3"><a class="reference internal" href="#worker">worker</a></li>
@@ -219,7 +220,10 @@ most of the supported parameters:</p>
   zmq_encoding: json
   zmq_publish_console: true
   redis_addr: localhost:6379
-  redis_name_prefix: qs_default
+storage:
+  backend: redis
+  sqlite_path: ~/.local/state/bluesky-queueserver/qserver.sqlite
+  name_prefix: qs_default
 startup:
   keep_re: true
   startup_dir: ~/.ipython/profile_collection/startup
@@ -290,9 +294,30 @@ environment variables. The supported values are <em>‘json’</em> (default) an
 <li><p><code class="docutils literal notranslate"><span class="pre">redis_addr</span></code> - the address of Redis server, e.g. <code class="docutils literal notranslate"><span class="pre">localhost</span></code>, <code class="docutils literal notranslate"><span class="pre">127.0.0.1</span></code>, <code class="docutils literal notranslate"><span class="pre">localhost:6379</span></code>.
 The address may also contain a Redis database number, e.g. <code class="docutils literal notranslate"><span class="pre">localhost:6379/0</span></code>.
 Redis address may also be passed using <code class="docutils literal notranslate"><span class="pre">--redis-addr</span></code> CLI parameter.</p></li>
-<li><p><code class="docutils literal notranslate"><span class="pre">redis_name_prefix</span></code> - the prefix is appended to the Redis keys to differentiate between keys
-created by different instances of RE Manager. The value may also be passed using
-<code class="docutils literal notranslate"><span class="pre">--redis-name-prefix</span></code> CLI parameter.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">redis_name_prefix</span></code> - <strong>deprecated</strong>, use <code class="docutils literal notranslate"><span class="pre">name_prefix</span></code> in the <code class="docutils literal notranslate"><span class="pre">storage</span></code> section instead.
+The parameter is still accepted, but a warning is logged at RE Manager startup. The parameter is
+ignored if <code class="docutils literal notranslate"><span class="pre">storage/name_prefix</span></code> is set. The deprecated <code class="docutils literal notranslate"><span class="pre">--redis-name-prefix</span></code> CLI parameter
+is handled the same way (<code class="docutils literal notranslate"><span class="pre">--storage-name-prefix</span></code> should be used instead).</p></li>
+</ul>
+</section>
+<section id="storage">
+<h3>storage<a class="headerlink" href="#storage" title="Link to this heading"></a></h3>
+<p>Parameters that define persistent storage used by RE Manager. The address of Redis server
+is set using <code class="docutils literal notranslate"><span class="pre">redis_addr</span></code> parameter in the <code class="docutils literal notranslate"><span class="pre">network</span></code> section.</p>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">backend</span></code> - persistent storage backend used by RE Manager: <code class="docutils literal notranslate"><span class="pre">redis</span></code> (default) or
+<code class="docutils literal notranslate"><span class="pre">sqlite</span></code>. The value may also be passed using <code class="docutils literal notranslate"><span class="pre">--storage-backend</span></code> CLI parameter.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">sqlite_path</span></code> - path to SQLite database file used if <code class="docutils literal notranslate"><span class="pre">backend</span></code> is <code class="docutils literal notranslate"><span class="pre">sqlite</span></code>.
+The file is created if it does not exist. <code class="docutils literal notranslate"><span class="pre">~</span></code> is expanded and a relative path is resolved
+against the directory where RE Manager is started. If the path is not set, the database is created in
+the OS-specific user state directory (e.g. <code class="docutils literal notranslate"><span class="pre">~/.local/state/bluesky-queueserver/qserver.sqlite</span></code>
+on Linux or <code class="docutils literal notranslate"><span class="pre">~/Library/Application</span> <span class="pre">Support/bluesky-queueserver/qserver.sqlite</span></code> on macOS).
+The keys are prefixed with <code class="docutils literal notranslate"><span class="pre">name_prefix</span></code>, so multiple instances of RE Manager may share
+the same database file. The value may also be passed using <code class="docutils literal notranslate"><span class="pre">--sqlite-path</span></code> CLI parameter.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">name_prefix</span></code> - the prefix is appended to the names of the keys used by RE Manager in
+persistent storage (both Redis and SQLite) to differentiate between keys created by different
+instances of RE Manager. The default prefix is <code class="docutils literal notranslate"><span class="pre">qs_default</span></code>. The value may also be passed
+using <code class="docutils literal notranslate"><span class="pre">--storage-name-prefix</span></code> CLI parameter. See <a class="reference internal" href="#config-name-prefix"><span class="std std-ref">Using Redis</span></a>.</p></li>
 </ul>
 </section>
 <section id="startup">
@@ -379,15 +404,22 @@ or the <code class="docutils literal notranslate"><span class="pre">QSERVER_PERM
 </section>
 </section>
 <section id="using-redis">
-<h2>Using Redis<a class="headerlink" href="#using-redis" title="Link to this heading"></a></h2>
+<span id="config-name-prefix"></span><h2>Using Redis<a class="headerlink" href="#using-redis" title="Link to this heading"></a></h2>
 <p>RE Manager is using Redis as a persistent storage for plan queue, plan history and a few other
 parameters, that are expected to be preserved between RE Manager restarts. Starting from version
 v0.0.20, RE Manager is appending a prefix to each Redis key. The prefix can be used to identify
 the keys created by different instances of RE Manager (not necessarily running simultaneously,
 but maintaining different plan queue and history). The prefixed keys can also be easily
 distinguished from keys created by other applications using the same Redis server. The default
-prefix is <code class="docutils literal notranslate"><span class="pre">qs_default</span></code>. Custom prefix can be passed using <code class="docutils literal notranslate"><span class="pre">--redis-name-prefix</span></code> CLI parameter
-or set in the config file using <code class="docutils literal notranslate"><span class="pre">redis_name_prefix</span></code> parameter in the <code class="docutils literal notranslate"><span class="pre">network</span></code> section.</p>
+prefix is <code class="docutils literal notranslate"><span class="pre">qs_default</span></code>. Custom prefix can be passed using <code class="docutils literal notranslate"><span class="pre">--storage-name-prefix</span></code> CLI parameter
+or set in the config file using <code class="docutils literal notranslate"><span class="pre">name_prefix</span></code> parameter in the <code class="docutils literal notranslate"><span class="pre">storage</span></code> section. The same
+prefix is used if SQLite is selected as the storage backend.</p>
+<div class="admonition note">
+<p class="admonition-title">Note</p>
+<p>The parameters <code class="docutils literal notranslate"><span class="pre">--redis-name-prefix</span></code> (CLI) and <code class="docutils literal notranslate"><span class="pre">redis_name_prefix</span></code> (<code class="docutils literal notranslate"><span class="pre">network</span></code> section of
+the config file) are deprecated and will be removed in future releases. The parameters are still
+supported, but a warning is logged at RE Manager startup if they are used.</p>
+</div>
 <div class="admonition note">
 <p class="admonition-title">Note</p>
 <p>It is recommended that Redis server is installed locally on the machine running the Queue Server</p>
