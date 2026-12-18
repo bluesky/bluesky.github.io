@@ -1013,8 +1013,7 @@ service; in Grafana, use a TraceQL query such as
 </section>
 <section id="when-there-is-no-trace-id">
 <h3>When there is no trace ID<a class="headerlink" href="#when-there-is-no-trace-id" title="Link to this heading">#</a></h3>
-<p>The header and the trace ID in the logs are omitted when there is no trace to
-look up:</p>
+<p>The header and the trace ID in the logs are omitted when there is no trace to look up:</p>
 <ul class="simple">
 <li><p>tracing is disabled on the server;</p></li>
 <li><p>the URL is excluded from tracing (<code class="docutils literal notranslate"><span class="pre">OTEL_PYTHON_FASTAPI_EXCLUDED_URLS</span></code>);</p></li>
@@ -1025,8 +1024,33 @@ OpenTelemetry) sends its own trace ID with each request, in the standard
 <a class="reference external" href="https://www.w3.org/TR/trace-context/#traceparent-header"><code class="docutils literal notranslate"><span class="pre">traceparent</span></code></a> header.
 Tiled then adds its spans to the client’s trace instead of starting a new one,
 so the response carries the client’s trace ID, and the trace shows the work on
-both sides. Whether such a request is sampled is decided by the client. Ordinary
-clients, including the Tiled Python client, do not send this header.</p>
+both sides. Whether such a request is sampled is decided by the client.</p>
+<p>The standard Tiled Python client sends this header whenever the application that uses it records
+a trace: it has configured OpenTelemetry tracing (a tracer provider with an
+exporter, from the OpenTelemetry SDK) and the request is made within a span.
+For example, the work of the server for every request made in this block is
+part of the <code class="docutils literal notranslate"><span class="pre">load</span> <span class="pre">data</span></code> trace:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">opentelemetry</span><span class="w"> </span><span class="kn">import</span> <span class="n">trace</span>
+
+<span class="k">with</span> <span class="n">trace</span><span class="o">.</span><span class="n">get_tracer</span><span class="p">(</span><span class="s2">"my_app"</span><span class="p">)</span><span class="o">.</span><span class="n">start_as_current_span</span><span class="p">(</span><span class="s2">"load data"</span><span class="p">):</span>
+    <span class="n">c</span><span class="p">[</span><span class="s2">"some/array"</span><span class="p">]</span><span class="o">.</span><span class="n">read</span><span class="p">()</span>
+</pre></div>
+</div>
+<p>Nothing is sent otherwise, so an application that has not configured tracing is
+unaffected.</p>
+<p>The client only links its requests to the trace; it does not record a span for
+the request itself, so the trace shows the server’s processing of each request
+but not the time the client spent waiting for it (connecting, transferring,
+retrying). To see each request from the client’s side as well, as a span of its
+own with the server’s span under it, instrument <code class="docutils literal notranslate"><span class="pre">httpx2</span></code> in the application with
+<a class="reference external" href="https://pypi.org/project/opentelemetry-instrumentation-httpx/"><code class="docutils literal notranslate"><span class="pre">opentelemetry-instrumentation-httpx</span></code></a>:</p>
+<div class="highlight-python notranslate"><div class="highlight"><pre><span></span><span class="kn">from</span><span class="w"> </span><span class="nn">opentelemetry.instrumentation.httpx</span><span class="w"> </span><span class="kn">import</span> <span class="n">HTTPX2ClientInstrumentor</span>
+
+<span class="n">HTTPX2ClientInstrumentor</span><span class="p">()</span><span class="o">.</span><span class="n">instrument</span><span class="p">()</span>
+</pre></div>
+</div>
+<p>The difference between the durations of the two spans is the time spent on the
+network and in any proxies in between.</p>
 </section>
 </section>
 <section id="try-it-with-the-example-stack">
