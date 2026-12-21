@@ -1290,6 +1290,8 @@ window.runMermaid = runMermaid;</script>
 
     <span class="c1"># The catalog may build this adapter with only the files that a read needs, if the</span>
     <span class="c1"># data source records how the array is split among its files: see `known_file_layouts`.</span>
+    <span class="c1"># A subclass that does not serve the arrays as they are in the files must set this</span>
+    <span class="c1"># to False.</span>
     <span class="n">supports_lazy_assets</span> <span class="o">=</span> <span class="kc">True</span>
     <span class="n">lazy_assets_property</span> <span class="o">=</span> <span class="s2">"chunks"</span>
 
@@ -1320,7 +1322,8 @@ window.runMermaid = runMermaid;</script>
         <span class="n">chunks</span> <span class="o">=</span> <span class="p">[</span><span class="nb">tuple</span><span class="p">(</span><span class="n">dim</span><span class="p">)</span> <span class="k">for</span> <span class="n">dim</span> <span class="ow">in</span> <span class="n">properties</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"chunks"</span><span class="p">)</span> <span class="ow">or</span> <span class="p">()]</span>
         <span class="n">extents</span> <span class="o">=</span> <span class="nb">list</span><span class="p">(</span><span class="n">properties</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"extents"</span><span class="p">)</span> <span class="ow">or</span> <span class="p">(</span><span class="n">chunks</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="k">if</span> <span class="n">chunks</span> <span class="k">else</span> <span class="p">()))</span>
         <span class="k">if</span> <span class="p">(</span>
-            <span class="n">n_files</span> <span class="o">&lt;</span> <span class="mi">2</span>
+            <span class="ow">not</span> <span class="bp">cls</span><span class="o">.</span><span class="n">supports_lazy_assets</span>
+            <span class="ow">or</span> <span class="n">n_files</span> <span class="o">&lt;</span> <span class="mi">2</span>
             <span class="ow">or</span> <span class="ow">not</span> <span class="n">chunks</span>
             <span class="ow">or</span> <span class="nb">len</span><span class="p">(</span><span class="n">extents</span><span class="p">)</span> <span class="o">!=</span> <span class="n">n_files</span>
             <span class="ow">or</span> <span class="nb">min</span><span class="p">(</span><span class="n">extents</span><span class="p">)</span> <span class="o">&lt;</span> <span class="mi">1</span>
@@ -1344,10 +1347,12 @@ window.runMermaid = runMermaid;</script>
         <span class="n">remaining</span> <span class="o">=</span> <span class="nb">iter</span><span class="p">(</span><span class="n">chunks</span><span class="p">[</span><span class="mi">0</span><span class="p">])</span>
         <span class="k">for</span> <span class="n">num_rows</span> <span class="ow">in</span> <span class="n">extents</span><span class="p">:</span>
             <span class="n">file_chunks</span><span class="p">:</span> <span class="nb">list</span><span class="p">[</span><span class="nb">int</span><span class="p">]</span> <span class="o">=</span> <span class="p">[]</span>
-            <span class="k">while</span> <span class="nb">sum</span><span class="p">(</span><span class="n">file_chunks</span><span class="p">)</span> <span class="o">&lt;</span> <span class="n">num_rows</span><span class="p">:</span>
+            <span class="n">dealt</span> <span class="o">=</span> <span class="mi">0</span>
+            <span class="k">while</span> <span class="n">dealt</span> <span class="o">&lt;</span> <span class="n">num_rows</span><span class="p">:</span>
                 <span class="k">if</span> <span class="p">(</span><span class="n">chunk</span> <span class="o">:=</span> <span class="nb">next</span><span class="p">(</span><span class="n">remaining</span><span class="p">,</span> <span class="kc">None</span><span class="p">))</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
                     <span class="k">return</span> <span class="kc">None</span>
                 <span class="n">file_chunks</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">chunk</span><span class="p">)</span>
+                <span class="n">dealt</span> <span class="o">+=</span> <span class="n">chunk</span>
             <span class="k">if</span> <span class="nb">tuple</span><span class="p">(</span><span class="n">file_chunks</span><span class="p">)</span> <span class="o">!=</span> <span class="n">split_chunks</span><span class="p">(</span><span class="n">num_rows</span><span class="p">,</span> <span class="n">file_chunks</span><span class="p">[</span><span class="mi">0</span><span class="p">]):</span>
                 <span class="k">return</span> <span class="kc">None</span>
             <span class="n">file_layouts</span><span class="o">.</span><span class="n">append</span><span class="p">(</span>
@@ -1386,10 +1391,10 @@ window.runMermaid = runMermaid;</script>
                 <span class="k">break</span>
         <span class="k">else</span><span class="p">:</span>
             <span class="k">return</span> <span class="kc">None</span>
+        <span class="c1"># Label each row with the file that holds it, and see which ones are selected.</span>
+        <span class="n">files</span> <span class="o">=</span> <span class="n">numpy</span><span class="o">.</span><span class="n">repeat</span><span class="p">(</span><span class="n">numpy</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="n">n_files</span><span class="p">),</span> <span class="n">rows</span><span class="p">)</span><span class="o">.</span><span class="n">reshape</span><span class="p">(</span><span class="n">shape</span><span class="p">[:</span><span class="n">ndim</span><span class="p">])</span>
         <span class="n">selected</span> <span class="o">=</span> <span class="n">NDSlice</span><span class="p">(</span><span class="nb">slice</span><span class="p">)</span><span class="o">.</span><span class="n">expand_for_shape</span><span class="p">(</span><span class="n">shape</span><span class="p">)[:</span><span class="n">ndim</span><span class="p">]</span>
-        <span class="n">selected_rows</span> <span class="o">=</span> <span class="n">NDSlice</span><span class="p">(</span><span class="o">*</span><span class="n">selected</span><span class="p">)</span><span class="o">.</span><span class="n">flat_indices</span><span class="p">(</span><span class="n">shape</span><span class="p">[:</span><span class="n">ndim</span><span class="p">])</span>
-        <span class="n">indices</span> <span class="o">=</span> <span class="n">numpy</span><span class="o">.</span><span class="n">searchsorted</span><span class="p">(</span><span class="n">numpy</span><span class="o">.</span><span class="n">cumsum</span><span class="p">(</span><span class="n">rows</span><span class="p">),</span> <span class="n">selected_rows</span><span class="p">,</span> <span class="n">side</span><span class="o">=</span><span class="s2">"right"</span><span class="p">)</span>
-        <span class="k">return</span> <span class="nb">tuple</span><span class="p">(</span><span class="n">numpy</span><span class="o">.</span><span class="n">unique</span><span class="p">(</span><span class="n">indices</span><span class="p">)</span><span class="o">.</span><span class="n">tolist</span><span class="p">())</span>
+        <span class="k">return</span> <span class="nb">tuple</span><span class="p">(</span><span class="n">numpy</span><span class="o">.</span><span class="n">unique</span><span class="p">(</span><span class="n">files</span><span class="p">[</span><span class="nb">tuple</span><span class="p">(</span><span class="n">selected</span><span class="p">)])</span><span class="o">.</span><span class="n">tolist</span><span class="p">())</span>
 
     <span class="nd">@staticmethod</span>
     <span class="k">def</span><span class="w"> </span><span class="nf">lazy_load_hdf5_array</span><span class="p">(</span>
@@ -1594,8 +1599,8 @@ window.runMermaid = runMermaid;</script>
         <span class="n">structure</span> <span class="o">=</span> <span class="n">data_source</span><span class="o">.</span><span class="n">structure</span>
         <span class="c1"># The catalog may pass the list of `data_uris` itself, with only the ones that</span>
         <span class="c1"># it is about to read and None for the others. It does so only if</span>
-        <span class="c1"># `file_indices_for_slice` could tell which ones are needed, and it does so on</span>
-        <span class="c1"># the event loop: no file may be opened here in that case.</span>
+        <span class="c1"># `file_indices_for_slice` could tell which ones are needed. No other file is</span>
+        <span class="c1"># opened then: the attributes of the first one are left out.</span>
         <span class="n">for_reading_only</span> <span class="o">=</span> <span class="n">data_uris</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span>
         <span class="k">if</span> <span class="n">data_uris</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
             <span class="n">assets</span> <span class="o">=</span> <span class="n">data_source</span><span class="o">.</span><span class="n">assets</span>
