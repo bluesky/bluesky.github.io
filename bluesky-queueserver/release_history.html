@@ -6,7 +6,7 @@
   <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Release History &mdash; bluesky-queueserver 0.0.28.dev39+g563480fae documentation</title>
+  <title>Release History &mdash; bluesky-queueserver 0.0.28.dev65+ge9df92723 documentation</title>
       <link rel="stylesheet" type="text/css" href="_static/pygments.css?v=03e43079" />
       <link rel="stylesheet" type="text/css" href="_static/css/theme.css?v=9edc463e" />
       <link rel="stylesheet" type="text/css" href="_static/plot_directive.css" />
@@ -15,7 +15,7 @@
   
       <script src="_static/jquery.js?v=5d32c60e"></script>
       <script src="_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
-      <script src="_static/documentation_options.js?v=7759431c"></script>
+      <script src="_static/documentation_options.js?v=924fdb8c"></script>
       <script src="_static/doctools.js?v=fd6eb6e6"></script>
       <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="_static/js/theme.js"></script>
@@ -253,6 +253,8 @@ the respective config parameter <code class="docutils literal notranslate"><span
 <code class="docutils literal notranslate"><span class="pre">QSERVER_ENABLE_QUEUE</span></code> or <code class="docutils literal notranslate"><span class="pre">QSERVER_ENABLE_SCRIPT_UPLOAD</span></code>) is set to an empty or unsupported
 value. Previously an empty value of <code class="docutils literal notranslate"><span class="pre">QSERVER_USE_IPYTHON_KERNEL</span></code> was interpreted as <code class="docutils literal notranslate"><span class="pre">OFF</span></code>
 and an unsupported value was ignored.</p></li>
+<li><p>Queue autostart is disabled if the environment is destroyed (<code class="docutils literal notranslate"><span class="pre">environment_destroy</span></code> API) while
+a plan is running. The autostart mode is not changed if no plan was running.</p></li>
 </ul>
 </section>
 <section id="deprecated">
@@ -273,6 +275,24 @@ when the environment is closed. Previously the handlers were skipped, so documen
 <code class="docutils literal notranslate"><span class="pre">bluesky.callbacks.buffer.BufferingWrapper</span></code> (e.g. wrapping <code class="docutils literal notranslate"><span class="pre">TiledWriter</span></code>) could be lost
 when the environment was closed. Closing of the environment is now completed only after all
 handlers are executed (see <a class="reference internal" href="startup_code.html#exit-handlers-in-startup-code"><span class="std std-ref">Exit Handlers (atexit)</span></a>).</p></li>
+<li><p>RE Manager detects unexpected termination of the RE Worker process (e.g. the process is killed
+by the OS or crashes). The environment is reported as closed and RE Manager switches to <code class="docutils literal notranslate"><span class="pre">idle</span></code>
+state within a few seconds. The running plan is added to history as failed and pushed back to
+the queue, and queue autostart is disabled. Previously the environment had to be destroyed or
+RE Manager restarted.</p></li>
+<li><p>RE Manager no longer becomes unusable if the environment is shut down by a client connected
+directly to IPython kernel (e.g. <code class="docutils literal notranslate"><span class="pre">quit</span></code> command in Jupyter Console while a plan is paused).
+RE Manager waits for the worker to exit and switches to <code class="docutils literal notranslate"><span class="pre">idle</span></code> state. The paused plan is
+added to history as failed and pushed back to the queue, and queue autostart is disabled.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">environment_destroy</span></code> API: the interrupted plan is added to history with the UIDs and scan IDs
+of the started runs; the list of runs (<code class="docutils literal notranslate"><span class="pre">re_runs</span></code> API) and <code class="docutils literal notranslate"><span class="pre">pause_pending</span></code> and
+<code class="docutils literal notranslate"><span class="pre">queue_stop_pending</span></code> status flags are cleared. A repeated request is rejected while
+the environment is being destroyed.</p></li>
+<li><p>Console output and status messages could stop being printed and published, and RE Manager could
+fail to exit, if the RE Worker or RE Manager process was killed while writing console output.</p></li>
+<li><p>Messages logged by loggers other than <code class="docutils literal notranslate"><span class="pre">bluesky_queueserver</span></code> loggers (e.g. by Bluesky, Ophyd or
+startup code) were printed even if console output was disabled and were not published to
+0MQ console output socket.</p></li>
 </ul>
 </section>
 </section>

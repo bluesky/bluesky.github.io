@@ -5,7 +5,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>bluesky_queueserver.manager.output_streaming &mdash; bluesky-queueserver 0.0.28.dev39+g563480fae documentation</title>
+  <title>bluesky_queueserver.manager.output_streaming &mdash; bluesky-queueserver 0.0.28.dev65+ge9df92723 documentation</title>
       <link rel="stylesheet" type="text/css" href="../../../_static/pygments.css?v=03e43079" />
       <link rel="stylesheet" type="text/css" href="../../../_static/css/theme.css?v=9edc463e" />
       <link rel="stylesheet" type="text/css" href="../../../_static/plot_directive.css" />
@@ -14,7 +14,7 @@
   
       <script src="../../../_static/jquery.js?v=5d32c60e"></script>
       <script src="../../../_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
-      <script src="../../../_static/documentation_options.js?v=7759431c"></script>
+      <script src="../../../_static/documentation_options.js?v=924fdb8c"></script>
       <script src="../../../_static/doctools.js?v=fd6eb6e6"></script>
       <script src="../../../_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="../../../_static/js/theme.js"></script>
@@ -107,6 +107,7 @@
 <span class="kn">import</span><span class="w"> </span><span class="nn">json</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">logging</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">os</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">queue</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">sys</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">threading</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">time</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">ttime</span>
@@ -133,8 +134,10 @@
 
 <span class="sd">    Parameters</span>
 <span class="sd">    ----------</span>
-<span class="sd">    msg_queue : multiprocessing.Queue</span>
-<span class="sd">        Reference to the queue used for collecting messages.</span>
+<span class="sd">    msg_queue : queue.Queue or multiprocessing.Queue</span>
+<span class="sd">        Reference to the queue used for collecting messages. In the main process, the messages</span>
+<span class="sd">        are put directly in the queue read by the publishing thread (``queue.Queue``). RE Manager</span>
+<span class="sd">        and RE Worker processes use separate ``multiprocessing.Queue`` objects (see ``MsgQueueRelay``).</span>
 <span class="sd">    """</span>
 
     <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">msg_queue</span><span class="p">):</span>
@@ -173,7 +176,7 @@
 
 <span class="sd">    Parameters</span>
 <span class="sd">    ----------</span>
-<span class="sd">    msg_queue : multiprocessing.Queue</span>
+<span class="sd">    msg_queue : queue.Queue or multiprocessing.Queue</span>
 <span class="sd">        Queue that is used to collect console output messages.</span>
 <span class="sd">    """</span>
     <span class="k">if</span> <span class="n">msg_queue</span><span class="p">:</span>
@@ -269,6 +272,105 @@
     <span class="n">logging</span><span class="o">.</span><span class="n">getLogger</span><span class="p">()</span><span class="o">.</span><span class="n">addHandler</span><span class="p">(</span><span class="n">LogStreamHandler</span><span class="p">(</span><span class="n">msg_queue</span><span class="o">=</span><span class="n">msg_queue</span><span class="p">))</span>
 
 
+<span class="k">class</span><span class="w"> </span><span class="nc">MsgQueueRelay</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""</span>
+<span class="sd">    Relay messages from the queue used for collecting output of a single process (e.g. RE Worker</span>
+<span class="sd">    or RE Manager) to the destination queue, which is read by the publishing thread. Each process</span>
+<span class="sd">    is expected to have a separate source queue. If the process is killed while writing to</span>
+<span class="sd">    the queue, the lock of ``multiprocessing.Queue`` may never be released, which blocks all other</span>
+<span class="sd">    processes writing to the same queue. A separate queue for each process prevents a terminated</span>
+<span class="sd">    process from blocking the output of other processes.</span>
+
+<span class="sd">    Call ``finish()`` once the process exits or is terminated. The relay thread then copies all</span>
+<span class="sd">    remaining messages from the source queue to the destination queue and exits. Copying of</span>
+<span class="sd">    the remaining messages is limited by ``drain_timeout``.</span>
+
+<span class="sd">    The timeout can not be enforced if the process is killed while writing a message that is</span>
+<span class="sd">    larger than the pipe buffer: ``get()`` of ``multiprocessing.Queue`` then blocks indefinitely</span>
+<span class="sd">    while reading the incomplete message. The thread is a daemon and does not prevent the main</span>
+<span class="sd">    process from exiting, but the thread and the pipe remain open until the main process exits.</span>
+
+<span class="sd">    Parameters</span>
+<span class="sd">    ----------</span>
+<span class="sd">    src_queue : multiprocessing.Queue</span>
+<span class="sd">        The queue used for collecting messages from the process.</span>
+<span class="sd">    dst_queue : queue.Queue or multiprocessing.Queue</span>
+<span class="sd">        The destination queue.</span>
+<span class="sd">    name : str</span>
+<span class="sd">        Name of the thread.</span>
+<span class="sd">    drain_timeout : float</span>
+<span class="sd">        Maximum time (in seconds) for copying the remaining messages after ``finish()`` is called.</span>
+<span class="sd">    """</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">src_queue</span><span class="p">,</span> <span class="n">dst_queue</span><span class="p">,</span> <span class="n">name</span><span class="o">=</span><span class="s2">"RE Msg Queue Relay"</span><span class="p">,</span> <span class="n">drain_timeout</span><span class="o">=</span><span class="mi">2</span><span class="p">):</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_src_queue</span> <span class="o">=</span> <span class="n">src_queue</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_dst_queue</span> <span class="o">=</span> <span class="n">dst_queue</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_thread_name</span> <span class="o">=</span> <span class="n">name</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_drain_timeout</span> <span class="o">=</span> <span class="n">drain_timeout</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_polling_timeout</span> <span class="o">=</span> <span class="mf">0.1</span>  <span class="c1"># in sec.</span>
+
+        <span class="bp">self</span><span class="o">.</span><span class="n">_thread</span> <span class="o">=</span> <span class="kc">None</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_finish_deadline</span> <span class="o">=</span> <span class="kc">None</span>  <span class="c1"># Set when 'finish()' is called</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">start</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""</span>
+<span class="sd">        Start the thread that relays messages.</span>
+<span class="sd">        """</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_thread</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_thread</span> <span class="o">=</span> <span class="n">threading</span><span class="o">.</span><span class="n">Thread</span><span class="p">(</span><span class="n">target</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">_relay_thread</span><span class="p">,</span> <span class="n">name</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">_thread_name</span><span class="p">,</span> <span class="n">daemon</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_thread</span><span class="o">.</span><span class="n">start</span><span class="p">()</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">finish</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""</span>
+<span class="sd">        Request the thread to copy the remaining messages and exit. The function does not wait</span>
+<span class="sd">        for the thread to exit (use ``join()``).</span>
+<span class="sd">        """</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_finish_deadline</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_finish_deadline</span> <span class="o">=</span> <span class="n">ttime</span><span class="o">.</span><span class="n">monotonic</span><span class="p">()</span> <span class="o">+</span> <span class="bp">self</span><span class="o">.</span><span class="n">_drain_timeout</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">join</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">timeout</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""</span>
+<span class="sd">        Wait for the thread to exit.</span>
+<span class="sd">        """</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_thread</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_thread</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">timeout</span><span class="p">)</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">is_alive</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""</span>
+<span class="sd">        Returns ``True`` if the thread is running.</span>
+<span class="sd">        """</span>
+        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">_thread</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="bp">self</span><span class="o">.</span><span class="n">_thread</span><span class="o">.</span><span class="n">is_alive</span><span class="p">()</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_relay_thread</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+        <span class="k">while</span> <span class="kc">True</span><span class="p">:</span>
+            <span class="k">try</span><span class="p">:</span>
+                <span class="n">msg</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_src_queue</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">block</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">timeout</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">_polling_timeout</span><span class="p">)</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">_dst_queue</span><span class="o">.</span><span class="n">put</span><span class="p">(</span><span class="n">msg</span><span class="p">)</span>
+            <span class="k">except</span> <span class="n">queue</span><span class="o">.</span><span class="n">Empty</span><span class="p">:</span>
+                <span class="c1"># All messages are copied</span>
+                <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_finish_deadline</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+                    <span class="k">break</span>
+            <span class="k">except</span> <span class="p">(</span><span class="ne">ValueError</span><span class="p">,</span> <span class="ne">OSError</span><span class="p">,</span> <span class="ne">EOFError</span><span class="p">)</span> <span class="k">as</span> <span class="n">ex</span><span class="p">:</span>
+                <span class="c1"># The queue is closed or the pipe is broken: no more messages can be read.</span>
+                <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_finish_deadline</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+                    <span class="n">logger</span><span class="o">.</span><span class="n">error</span><span class="p">(</span><span class="s2">"Thread '</span><span class="si">%s</span><span class="s2">': the source queue can not be read: </span><span class="si">%s</span><span class="s2">"</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_thread_name</span><span class="p">,</span> <span class="n">ex</span><span class="p">)</span>
+                <span class="k">break</span>
+            <span class="k">except</span> <span class="ne">Exception</span> <span class="k">as</span> <span class="n">ex</span><span class="p">:</span>
+                <span class="c1"># The message can not be read (e.g. the process was killed while writing it)</span>
+                <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_finish_deadline</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+                    <span class="k">break</span>
+                <span class="n">logger</span><span class="o">.</span><span class="n">debug</span><span class="p">(</span><span class="s2">"Failed to relay a message: </span><span class="si">%s</span><span class="s2">"</span><span class="p">,</span> <span class="n">ex</span><span class="p">)</span>
+
+            <span class="k">if</span> <span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_finish_deadline</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">)</span> <span class="ow">and</span> <span class="p">(</span><span class="n">ttime</span><span class="o">.</span><span class="n">monotonic</span><span class="p">()</span> <span class="o">&gt;</span> <span class="bp">self</span><span class="o">.</span><span class="n">_finish_deadline</span><span class="p">):</span>
+                <span class="n">logger</span><span class="o">.</span><span class="n">warning</span><span class="p">(</span><span class="s2">"Thread '</span><span class="si">%s</span><span class="s2">': timeout while copying remaining messages."</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_thread_name</span><span class="p">)</span>
+                <span class="k">break</span>
+
+        <span class="k">try</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_src_queue</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
+        <span class="k">except</span> <span class="ne">Exception</span><span class="p">:</span>
+            <span class="k">pass</span>
+
+
 <span class="n">_default_zmq_console_topic</span> <span class="o">=</span> <span class="s2">"QS_Console"</span>
 <span class="n">_default_zmq_info_topic</span> <span class="o">=</span> <span class="s2">"QS_Info"</span>
 
@@ -279,12 +381,13 @@
 <span class="sd">    The queue is expected to be filled with messages in the format</span>
 <span class="sd">    ``{"time": &lt;timestamp&gt;, "msg": &lt;text message&gt;}``. The object of the class</span>
 <span class="sd">    receives the reference to the queue during initialization. The collected messages</span>
-<span class="sd">    are published as they are added to the queue. The messages may be collected</span>
-<span class="sd">    in multiple processes.</span>
+<span class="sd">    are published as they are added to the queue. The messages produced by other processes</span>
+<span class="sd">    (RE Manager and RE Worker) are collected in separate per-process queues and relayed to</span>
+<span class="sd">    this queue by ``MsgQueueRelay`` threads.</span>
 
 <span class="sd">    Parameters</span>
 <span class="sd">    ----------</span>
-<span class="sd">    msg_queue : multiprocessing.Queue</span>
+<span class="sd">    msg_queue : queue.Queue or multiprocessing.Queue</span>
 <span class="sd">        Reference to the queue object, used for collecting of the output messages.</span>
 <span class="sd">        The messages added to the queue will be automatically published to 0MQ socket.</span>
 <span class="sd">    console_output_on : boolean</span>
@@ -320,6 +423,8 @@
         <span class="n">name</span><span class="o">=</span><span class="s2">"RE Console Output Publisher"</span><span class="p">,</span>
     <span class="p">):</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">_thread_running</span> <span class="o">=</span> <span class="kc">False</span>  <span class="c1"># Set True to exit the thread</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_thread_conn</span> <span class="o">=</span> <span class="kc">None</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_finish_deadline</span> <span class="o">=</span> <span class="kc">None</span>  <span class="c1"># Set when 'finish()' is called</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">_thread_name</span> <span class="o">=</span> <span class="n">name</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">_msg_queue</span> <span class="o">=</span> <span class="n">msg_queue</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">_polling_timeout</span> <span class="o">=</span> <span class="mf">0.1</span>  <span class="c1"># in sec.</span>
@@ -368,6 +473,32 @@
 <span class="sd">        """</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">_thread_running</span> <span class="o">=</span> <span class="kc">False</span>
 
+    <span class="k">def</span><span class="w"> </span><span class="nf">finish</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">timeout</span><span class="o">=</span><span class="mi">2</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""</span>
+<span class="sd">        Publish the messages remaining in the queue, stop the thread and close 0MQ socket.</span>
+<span class="sd">        Call before the program exits: the thread is a daemon and the remaining messages</span>
+<span class="sd">        (the last messages printed by the program) are lost if the thread is not finished.</span>
+<span class="sd">        The function returns as soon as the queue is empty. Publishing of the remaining</span>
+<span class="sd">        messages is limited by ``timeout``.</span>
+
+<span class="sd">        Parameters</span>
+<span class="sd">        ----------</span>
+<span class="sd">        timeout : float</span>
+<span class="sd">            Maximum time (in seconds) for publishing the remaining messages.</span>
+<span class="sd">        """</span>
+        <span class="n">thread</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_thread_conn</span>
+        <span class="k">if</span> <span class="p">(</span><span class="n">thread</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">)</span> <span class="ow">and</span> <span class="n">thread</span><span class="o">.</span><span class="n">is_alive</span><span class="p">():</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_finish_deadline</span> <span class="o">=</span> <span class="n">ttime</span><span class="o">.</span><span class="n">monotonic</span><span class="p">()</span> <span class="o">+</span> <span class="n">timeout</span>
+            <span class="n">thread</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">timeout</span> <span class="o">+</span> <span class="mi">1</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_thread_running</span> <span class="o">=</span> <span class="kc">False</span>
+        <span class="c1"># Closing the socket and the context ensures that the published messages are sent.</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_socket</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_socket</span><span class="o">.</span><span class="n">close</span><span class="p">(</span><span class="n">linger</span><span class="o">=</span><span class="nb">int</span><span class="p">(</span><span class="n">timeout</span> <span class="o">*</span> <span class="mi">1000</span><span class="p">))</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_socket</span> <span class="o">=</span> <span class="kc">None</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_context</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_context</span><span class="o">.</span><span class="n">term</span><span class="p">()</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_context</span> <span class="o">=</span> <span class="kc">None</span>
+
     <span class="k">def</span><span class="w"> </span><span class="fm">__del__</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">stop</span><span class="p">()</span>
         <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_socket</span><span class="p">:</span>
@@ -389,10 +520,16 @@
             <span class="k">try</span><span class="p">:</span>
                 <span class="n">msg</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_msg_queue</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">block</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">timeout</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">_polling_timeout</span><span class="p">)</span>
                 <span class="bp">self</span><span class="o">.</span><span class="n">_publish</span><span class="p">(</span><span class="n">msg</span><span class="p">)</span>
+            <span class="k">except</span> <span class="n">queue</span><span class="o">.</span><span class="n">Empty</span><span class="p">:</span>
+                <span class="c1"># All messages are published</span>
+                <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_finish_deadline</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+                    <span class="k">break</span>
             <span class="k">except</span> <span class="ne">Exception</span><span class="p">:</span>
                 <span class="k">pass</span>
 
             <span class="k">if</span> <span class="ow">not</span> <span class="bp">self</span><span class="o">.</span><span class="n">_thread_running</span><span class="p">:</span>  <span class="c1"># Exit thread</span>
+                <span class="k">break</span>
+            <span class="k">if</span> <span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_finish_deadline</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">)</span> <span class="ow">and</span> <span class="p">(</span><span class="n">ttime</span><span class="o">.</span><span class="n">monotonic</span><span class="p">()</span> <span class="o">&gt;</span> <span class="bp">self</span><span class="o">.</span><span class="n">_finish_deadline</span><span class="p">):</span>
                 <span class="k">break</span>
 
     <span class="k">def</span><span class="w"> </span><span class="nf">_publish</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">payload</span><span class="p">):</span>

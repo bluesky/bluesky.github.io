@@ -6,7 +6,7 @@
   <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
 
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Run Engine Manager API &mdash; bluesky-queueserver 0.0.28.dev39+g563480fae documentation</title>
+  <title>Run Engine Manager API &mdash; bluesky-queueserver 0.0.28.dev65+ge9df92723 documentation</title>
       <link rel="stylesheet" type="text/css" href="_static/pygments.css?v=03e43079" />
       <link rel="stylesheet" type="text/css" href="_static/css/theme.css?v=9edc463e" />
       <link rel="stylesheet" type="text/css" href="_static/plot_directive.css" />
@@ -15,7 +15,7 @@
   
       <script src="_static/jquery.js?v=5d32c60e"></script>
       <script src="_static/_sphinx_javascript_frameworks_compat.js?v=2cd50e6c"></script>
-      <script src="_static/documentation_options.js?v=7759431c"></script>
+      <script src="_static/documentation_options.js?v=924fdb8c"></script>
       <script src="_static/doctools.js?v=fd6eb6e6"></script>
       <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="_static/js/theme.js"></script>
@@ -996,7 +996,9 @@ See <a class="reference internal" href="startup_code.html#exit-handlers-in-start
 environment. The operation fails if there is no existing environment.
 The request is accepted by the server if status fields <strong>worker_environment_exists</strong> is
 <em>True</em> or <strong>manager_state</strong> is <em>‘creating_environment’</em>, otherwise the request is
-rejected. The worker process is killed: ‘atexit’ handlers registered in the worker
+rejected. The request is also rejected if the environment is already being destroyed
+(<strong>manager_state</strong> is <em>‘destroying_environment’</em>).
+The worker process is killed: ‘atexit’ handlers registered in the worker
 environment are not executed and unprocessed buffered data may be lost.</p></td>
 </tr>
 <tr class="row-odd"><td><p>Parameters</p></td>
@@ -1022,7 +1024,28 @@ Monitor ‘manager_state’ and ‘worker_environment_exists’ status fields
 (see ‘status’ method): ‘manager_state’ is expected to have the value
 ‘destroying_environment’ while operation is in progress and switch to ‘idle’ when
 the operation completes and ‘worker_environment_exists’ is set False if environment
-was destroyed successfully.</p></td>
+was destroyed successfully.</p>
+<p>If a plan was running, it is added to history with the message ‘RE Worker environment
+was destroyed’ and the UIDs of the started runs and pushed back to the queue, and
+queue autostart is disabled. If no plan was running, the autostart mode is not changed.
+The pending request to stop the queue (see <a class="reference internal" href="#method-queue-stop"><span class="std std-ref">‘queue_stop’</span></a> API) is cancelled.</p>
+<p>The request is not needed if the worker process terminated unexpectedly (e.g. was
+killed by the OS): RE Manager detects the terminated process, sets
+‘worker_environment_exists’ False and switches to ‘idle’ state automatically.
+The running plan is added to history with the message ‘RE Worker process
+terminated unexpectedly’ followed by the exit code of the process if it is known
+(e.g. ‘RE Worker process terminated unexpectedly (exit code -9, SIGKILL)’) and
+pushed back to the queue, and queue autostart is disabled. If no plan was running,
+the autostart mode is not changed.</p>
+<p>If the environment is shut down by a client connected directly to IPython kernel
+(e.g. ‘quit’ command), RE Manager switches to ‘closing_environment’ state, waits
+until the worker process executes ‘atexit’ handlers and exits and then switches to
+‘idle’ state. The paused plan is added to history with the message
+‘RE Worker environment was closed unexpectedly’ and pushed back to the queue,
+and queue autostart is disabled. The request to destroy the environment is accepted
+while RE Manager is in ‘closing_environment’ state and may be used if the worker
+process does not exit.</p>
+</td>
 </tr>
 </tbody>
 </table>
@@ -1866,7 +1889,11 @@ disable autostart, the queue remains in autostart mode if <strong>queue_stop</st
 before the queue was stopped);</p></li>
 <li><p>running plan was stopped/aborted/halted;</p></li>
 <li><p>running plan failed, unless the <em>‘ignore_failures’</em> queue mode is enabled (see
-<a class="reference internal" href="#method-queue-mode-set"><span class="std std-ref">‘queue_mode_set’</span></a> API).</p></li>
+<a class="reference internal" href="#method-queue-mode-set"><span class="std std-ref">‘queue_mode_set’</span></a> API);</p></li>
+<li><p>the worker process terminated unexpectedly (e.g. was killed by the OS) or the environment
+was destroyed (see <a class="reference internal" href="#method-environment-destroy"><span class="std std-ref">‘environment_destroy’</span></a> API) while a plan was running;</p></li>
+<li><p>the environment was shut down by a client connected directly to IPython kernel
+(e.g. ‘quit’ command) while a plan was paused.</p></li>
 </ul>
 <p>The autostart mode may be enabled/disabled at any time. If the queue contains items,
 but queue can not be started immediately, e.g. due to environment being closed,
